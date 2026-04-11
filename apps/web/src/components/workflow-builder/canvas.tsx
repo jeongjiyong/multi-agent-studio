@@ -26,6 +26,7 @@ import {
   LoopNode,
 } from "./nodes/index";
 import { NodePalette } from "./node-palette";
+import { WorkflowChat } from "./workflow-chat";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api-client";
 
@@ -55,12 +56,15 @@ function WorkflowCanvas({ workflowId }: WorkflowCanvasProps) {
   const [saving, setSaving] = useState(false);
   const [status, setStatus] = useState<string>("");
   const [loaded, setLoaded] = useState(false);
+  const [showChat, setShowChat] = useState(false);
+  const [projectId, setProjectId] = useState<string>("");
 
   // Load workflow from backend
   useEffect(() => {
     async function load() {
       try {
-        const wf = await api.get<{ graph: { nodes: Node[]; edges: Edge[] } }>(`/api/v1/workflows/${workflowId}`);
+        const wf = await api.get<{ projectId: string; graph: { nodes: Node[]; edges: Edge[] } }>(`/api/v1/workflows/${workflowId}`);
+        if (wf.projectId) setProjectId(wf.projectId);
         const graph = wf.graph || { nodes: [], edges: [] };
         if (graph.nodes.length > 0) {
           setNodes(graph.nodes.map((n: Record<string, unknown>) => ({
@@ -133,6 +137,32 @@ function WorkflowCanvas({ workflowId }: WorkflowCanvasProps) {
     setNodes(nds => [...nds, { id: getNextId(), type, position, data: { label: type.charAt(0).toUpperCase() + type.slice(1) } }]);
   }, [rfInstance, setNodes]);
 
+  // Apply graph from chat assistant
+  const handleApplyGraph = useCallback((graph: { nodes: Record<string, unknown>[]; edges: Record<string, unknown>[] }) => {
+    setNodes(graph.nodes.map((n) => ({
+      id: n.id as string,
+      type: n.type as string,
+      position: n.position as { x: number; y: number },
+      data: { label: (n.label as string) || n.type, role: n.roleId },
+    })));
+    setEdges(graph.edges.map((e) => ({
+      id: e.id as string,
+      source: e.sourceNodeId as string,
+      target: e.targetNodeId as string,
+    })));
+    setStatus("Graph applied from chat!");
+    setTimeout(() => setStatus(""), 3000);
+  }, [setNodes, setEdges]);
+
+  // Current graph for chat context
+  const currentGraphForChat = {
+    nodes: nodes.map(n => ({
+      id: n.id, type: n.type, roleId: (n.data as Record<string, unknown>)?.role,
+      config: {}, position: n.position, label: (n.data as Record<string, string>)?.label || n.type,
+    })),
+    edges: edges.map(e => ({ id: e.id, sourceNodeId: e.source, targetNodeId: e.target, priority: 0 })),
+  };
+
   if (!loaded) return <div className="flex items-center justify-center h-64"><p>Loading...</p></div>;
 
   return (
@@ -141,6 +171,9 @@ function WorkflowCanvas({ workflowId }: WorkflowCanvasProps) {
       <div className="flex-1 relative" ref={reactFlowWrapper}>
         <div className="absolute top-2 right-2 z-10 flex gap-2 items-center">
           {status && <span className="text-xs text-[var(--muted-foreground)]">{status}</span>}
+          <Button size="sm" variant="ghost" onClick={() => setShowChat(!showChat)}>
+            {showChat ? "Hide Chat" : "💬 AI Assistant"}
+          </Button>
           <Button size="sm" variant="outline" onClick={handleSave} disabled={saving}>
             {saving ? "Saving..." : "Save"}
           </Button>
@@ -158,6 +191,15 @@ function WorkflowCanvas({ workflowId }: WorkflowCanvasProps) {
           <Background gap={15} size={1} />
         </ReactFlow>
       </div>
+      {showChat && projectId && (
+        <div className="w-80">
+          <WorkflowChat
+            projectId={projectId}
+            currentGraph={currentGraphForChat}
+            onApplyGraph={handleApplyGraph}
+          />
+        </div>
+      )}
     </div>
   );
 }

@@ -52,3 +52,48 @@ export async function getMessages(runId: string, channel?: string) {
     .where(eq(agentMessages.runId, runId))
     .orderBy(desc(agentMessages.createdAt));
 }
+
+// ─── Negotiation Protocol ────────────────────────
+
+export async function propose(runId: string, senderAgentId: string, receiverAgentId: string, proposal: Record<string, unknown>, negotiationId: string) {
+  return sendMessage({
+    runId, senderAgentId, receiverAgentId,
+    channel: `negotiation:${negotiationId}`,
+    type: "proposal",
+    payload: { proposal, round: 1, negotiationId },
+  });
+}
+
+export async function counterPropose(runId: string, senderAgentId: string, receiverAgentId: string, counterProposal: Record<string, unknown>, negotiationId: string, round: number) {
+  return sendMessage({
+    runId, senderAgentId, receiverAgentId,
+    channel: `negotiation:${negotiationId}`,
+    type: "proposal",
+    payload: { proposal: counterProposal, round, negotiationId, isCounter: true },
+  });
+}
+
+export async function acceptProposal(runId: string, senderAgentId: string, receiverAgentId: string, negotiationId: string) {
+  return sendMessage({
+    runId, senderAgentId, receiverAgentId,
+    channel: `negotiation:${negotiationId}`,
+    type: "accept",
+    payload: { negotiationId, accepted: true },
+  });
+}
+
+export async function rejectProposal(runId: string, senderAgentId: string, receiverAgentId: string, negotiationId: string, reason: string) {
+  return sendMessage({
+    runId, senderAgentId, receiverAgentId,
+    channel: `negotiation:${negotiationId}`,
+    type: "reject",
+    payload: { negotiationId, reason },
+  });
+}
+
+export async function getNegotiationHistory(runId: string, negotiationId: string) {
+  const all = await db.select().from(agentMessages)
+    .where(eq(agentMessages.runId, runId))
+    .orderBy(agentMessages.createdAt);
+  return all.filter(m => m.channel === `negotiation:${negotiationId}`);
+}

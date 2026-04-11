@@ -23,7 +23,7 @@ export const nodeTypeEnum = pgEnum("node_type", [
 export const toolTypeEnum = pgEnum("tool_type", ["builtin", "mcp", "openapi", "custom_function"]);
 
 export const llmProviderEnum = pgEnum("llm_provider", [
-  "openai", "anthropic", "google", "ollama", "azure_openai", "custom",
+  "openai", "anthropic", "google", "ollama", "azure_openai", "claude_cli", "custom",
 ]);
 
 export const runStatusEnum = pgEnum("run_status", [

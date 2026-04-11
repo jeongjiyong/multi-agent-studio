@@ -1,12 +1,9 @@
 import { Hono } from "hono";
 import { createWorkflowSchema, updateWorkflowSchema } from "@mas/shared";
 import type { AppEnv } from "../types.js";
-import { authMiddleware } from "../middleware/auth.js";
 import * as workflowService from "../services/workflow.service.js";
 
 export const workflowsRoutes = new Hono<AppEnv>();
-
-workflowsRoutes.use("/*", authMiddleware);
 
 workflowsRoutes.get("/projects/:projectId/workflows", async (c) => {
   const workflows = await workflowService.listWorkflows(c.req.param("projectId"));

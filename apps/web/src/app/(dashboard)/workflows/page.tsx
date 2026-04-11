@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { api } from "@/lib/api-client";
@@ -16,8 +17,11 @@ interface Workflow {
 }
 
 export default function WorkflowsPage() {
+  const router = useRouter();
   const [workflows, setWorkflows] = useState<Workflow[]>([]);
   const [loading, setLoading] = useState(true);
+  const [creating, setCreating] = useState(false);
+  const [projectId, setProjectId] = useState<string | null>(null);
 
   useEffect(() => {
     loadData();
@@ -31,6 +35,7 @@ export default function WorkflowsPage() {
           `/api/v1/organizations/${orgs[0].id}/projects`,
         );
         if (projects.length > 0) {
+          setProjectId(projects[0].id);
           const wfList = await api.get<Workflow[]>(
             `/api/v1/projects/${projects[0].id}/workflows`,
           );
@@ -62,7 +67,23 @@ export default function WorkflowsPage() {
             Build multi-agent collaboration flows with the visual editor.
           </p>
         </div>
-        <Button>New Workflow</Button>
+        <Button
+          disabled={creating || !projectId}
+          onClick={async () => {
+            if (!projectId) return;
+            setCreating(true);
+            try {
+              const wf = await api.post<{ id: string }>(`/api/v1/projects/${projectId}/workflows`, {
+                name: `Workflow ${new Date().toLocaleString()}`,
+              });
+              router.push(`/workflows/${wf.id}`);
+            } catch {
+              setCreating(false);
+            }
+          }}
+        >
+          {creating ? "Creating..." : "New Workflow"}
+        </Button>
       </div>
 
       {loading ? (

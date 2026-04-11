@@ -2,13 +2,10 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { createRoleSchema, updateRoleSchema } from "@mas/shared";
 import type { AppEnv } from "../types.js";
-import { authMiddleware } from "../middleware/auth.js";
 import * as roleService from "../services/role.service.js";
 import * as llmGateway from "../services/llm-gateway.service.js";
 
 export const rolesRoutes = new Hono<AppEnv>();
-
-rolesRoutes.use("/*", authMiddleware);
 
 rolesRoutes.get("/projects/:projectId/roles", async (c) => {
   const roles = await roleService.listRoles(c.req.param("projectId"));

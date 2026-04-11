@@ -122,6 +122,28 @@ importers:
         specifier: ^5.8.0
         version: 5.9.3
 
+  packages/cli:
+    dependencies:
+      '@mas/sdk':
+        specifier: workspace:*
+        version: link:../sdk
+      '@mas/shared':
+        specifier: workspace:*
+        version: link:../shared
+    devDependencies:
+      '@mas/tsconfig':
+        specifier: workspace:*
+        version: link:../tsconfig
+      '@types/node':
+        specifier: ^24.0.0
+        version: 24.12.2
+      tsx:
+        specifier: ^4.19.0
+        version: 4.21.0
+      typescript:
+        specifier: ^5.8.0
+        version: 5.9.3
+
   packages/eslint-config:
     dependencies:
       eslint:
@@ -132,6 +154,22 @@ importers:
         version: 10.1.8(eslint@10.2.0(jiti@2.6.1))
       typescript:
         specifier: '>=5.8'
+        version: 5.9.3
+
+  packages/sdk:
+    dependencies:
+      '@mas/shared':
+        specifier: workspace:*
+        version: link:../shared
+    devDependencies:
+      '@mas/tsconfig':
+        specifier: workspace:*
+        version: link:../tsconfig
+      '@types/node':
+        specifier: ^24.0.0
+        version: 24.12.2
+      typescript:
+        specifier: ^5.8.0
         version: 5.9.3
 
   packages/shared:

@@ -1,12 +1,9 @@
 import { Hono } from "hono";
 import { z } from "zod";
 import type { AppEnv } from "../types.js";
-import { authMiddleware } from "../middleware/auth.js";
 import * as toolService from "../services/tool.service.js";
 
 export const toolsRoutes = new Hono<AppEnv>();
-
-toolsRoutes.use("/*", authMiddleware);
 
 toolsRoutes.get("/tools", async (c) => {
   const tools = await toolService.listAllTools();

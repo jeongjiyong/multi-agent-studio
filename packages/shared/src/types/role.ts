@@ -13,6 +13,7 @@ export type LLMProvider =
   | "google"
   | "ollama"
   | "azure_openai"
+  | "claude_cli"
   | "custom";
 
 export interface ToolPermission {

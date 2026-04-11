@@ -14,6 +14,7 @@ const navItems = [
   { href: "/tools", label: "Tools" },
   { href: "/monitoring", label: "Monitoring" },
   { href: "/settings", label: "Settings" },
+  { href: "/docs", label: "📖 Manual" },
 ];
 
 export default function DashboardLayout({

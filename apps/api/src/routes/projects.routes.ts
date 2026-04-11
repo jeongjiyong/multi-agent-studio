@@ -1,12 +1,9 @@
 import { Hono } from "hono";
 import { z } from "zod";
 import type { AppEnv } from "../types.js";
-import { authMiddleware } from "../middleware/auth.js";
 import * as projectService from "../services/project.service.js";
 
 export const projectsRoutes = new Hono<AppEnv>();
-
-projectsRoutes.use("/*", authMiddleware);
 
 // Organizations
 projectsRoutes.get("/organizations", async (c) => {

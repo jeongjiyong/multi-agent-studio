@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 export const modelConfigSchema = z.object({
-  provider: z.enum(["openai", "anthropic", "google", "ollama", "azure_openai", "custom"]),
+  provider: z.enum(["openai", "anthropic", "google", "ollama", "azure_openai", "claude_cli", "custom"]),
   model: z.string().min(1),
   temperature: z.number().min(0).max(2).optional(),
   maxTokens: z.number().positive().optional(),

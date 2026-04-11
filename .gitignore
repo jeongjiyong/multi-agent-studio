@@ -31,6 +31,9 @@ coverage/
 # claude
 .claude/
 
+# local database
+apps/api/data/
+
 # misc
 *.log
 *.tsbuildinfo

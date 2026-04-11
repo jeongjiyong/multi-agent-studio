@@ -1,6 +1,7 @@
 import { eq } from "drizzle-orm";
 import { db } from "../db/index.js";
 import { toolDefinitions } from "../db/schema.js";
+import { callMCPTool } from "../lib/mcp-client.js";
 
 export async function executeTool(toolId: string, input: Record<string, unknown>): Promise<Record<string, unknown>> {
   const [tool] = await db.select().from(toolDefinitions).where(eq(toolDefinitions.id, toolId)).limit(1);
@@ -8,6 +9,19 @@ export async function executeTool(toolId: string, input: Record<string, unknown>
   if (!tool.isEnabled) return { error: `Tool disabled: ${tool.name}` };
 
   const spec = tool.spec as Record<string, unknown>;
+
+  // MCP tool — delegate to MCP server
+  if (tool.type === "mcp") {
+    const serverUrl = spec.serverUrl as string;
+    const toolName = spec.toolName as string || tool.name;
+    if (!serverUrl) return { error: "MCP tool missing serverUrl in spec" };
+    try {
+      const result = await callMCPTool(serverUrl, toolName, input);
+      return { content: result.content, isError: result.isError };
+    } catch (err) {
+      return { error: String(err) };
+    }
+  }
 
   switch (tool.name) {
     case "http_request":

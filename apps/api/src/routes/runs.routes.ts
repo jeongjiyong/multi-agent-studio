@@ -1,12 +1,9 @@
 import { Hono } from "hono";
 import { z } from "zod";
 import type { AppEnv } from "../types.js";
-import { authMiddleware } from "../middleware/auth.js";
 import * as runEngine from "../services/run-engine.service.js";
 
 export const runsRoutes = new Hono<AppEnv>();
-
-runsRoutes.use("/*", authMiddleware);
 
 runsRoutes.post("/workflows/:workflowId/runs", async (c) => {
   const auth = c.get("auth");

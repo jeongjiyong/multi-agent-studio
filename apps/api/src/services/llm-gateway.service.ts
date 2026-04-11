@@ -1,8 +1,10 @@
 import { generateText, streamText, type CoreMessage } from "ai";
 import { createAnthropic } from "@ai-sdk/anthropic";
 import { createOpenAI } from "@ai-sdk/openai";
+import { acquireToken } from "../lib/rate-limiter.js";
+import { callClaudeCLI } from "../lib/claude-cli.js";
 
-type Provider = "anthropic" | "openai" | "google" | "ollama" | "azure_openai" | "custom";
+type Provider = "anthropic" | "openai" | "google" | "ollama" | "azure_openai" | "claude_cli" | "custom";
 
 interface ChatRequest {
   provider: Provider;
@@ -80,6 +82,43 @@ export async function chat(request: ChatRequest): Promise<ChatResponse> {
 
   for (const { provider, model } of providers) {
     try {
+      await acquireToken(provider); // Rate limiting
+
+      // ─── Claude CLI provider (uses Claude Max subscription) ───
+      if (provider === "claude_cli") {
+        const start = Date.now();
+        const systemParts = request.messages.filter(m => m.role === "system").map(m => typeof m.content === "string" ? m.content : "");
+        const userParts = request.messages.filter(m => m.role !== "system").map(m => {
+          const prefix = m.role === "assistant" ? "Assistant: " : "User: ";
+          return prefix + (typeof m.content === "string" ? m.content : JSON.stringify(m.content));
+        });
+
+        const cliResult = await callClaudeCLI(userParts.join("\n\n"), {
+          systemPrompt: systemParts.join("\n"),
+          maxTokens: request.maxTokens,
+          model: model !== "claude_cli" ? model : undefined,
+        });
+
+        const latencyMs = Date.now() - start;
+        const modelKey = Object.keys(cliResult.modelUsage || {})[0];
+        const modelInfo = modelKey ? cliResult.modelUsage![modelKey] : null;
+
+        return {
+          content: cliResult.result,
+          usage: {
+            promptTokens: modelInfo?.inputTokens || cliResult.usage?.input_tokens || 0,
+            completionTokens: modelInfo?.outputTokens || cliResult.usage?.output_tokens || 0,
+            totalTokens: (modelInfo?.inputTokens || 0) + (modelInfo?.outputTokens || 0),
+          },
+          cost: { usd: cliResult.total_cost_usd || 0 },
+          model: modelKey || model,
+          provider: "claude_cli",
+          finishReason: "stop",
+          latencyMs,
+        };
+      }
+
+      // ─── Standard AI SDK providers ───
       const llmModel = getModel(provider, model);
       const start = Date.now();
 

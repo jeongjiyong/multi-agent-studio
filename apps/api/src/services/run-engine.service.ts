@@ -266,6 +266,9 @@ async function executeNode(ctx: RunContext, node: GraphNode): Promise<unknown> {
     case "tool_call":
       return executeToolCallNode(ctx, node);
 
+    case "sub_workflow":
+      return executeSubWorkflowNode(ctx, node);
+
     default:
       return { type: node.type, status: "unsupported" };
   }
@@ -276,6 +279,9 @@ async function executeNode(ctx: RunContext, node: GraphNode): Promise<unknown> {
 async function executeAgentNode(ctx: RunContext, node: GraphNode) {
   if (!node.roleId) return { skipped: true, reason: "No role assigned" };
 
+  const maxRetries = (node.config.maxRetries as number) || 3;
+  const retryDelay = (node.config.retryDelay as number) || 1000;
+
   const [execution] = await db.insert(agentExecutions).values({
     runId: ctx.runId, nodeId: node.id, roleId: node.roleId,
     status: "running", input: ctx.results, startedAt: new Date(),
@@ -283,38 +289,75 @@ async function executeAgentNode(ctx: RunContext, node: GraphNode) {
 
   emit(ctx.runId, { type: "agent.started", runId: ctx.runId, data: { agentExecId: execution.id, nodeId: node.id } });
 
+  let lastError: string = "";
+
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    try {
+      const role = await roleService.getRole(node.roleId);
+      const mc = role.modelConfig as { provider: string; model: string; temperature?: number; maxTokens?: number };
+      const contextStr = JSON.stringify(ctx.results).slice(0, 4000);
+
+      const result = await llmGateway.chat({
+        provider: mc.provider as "anthropic" | "openai" | "ollama",
+        model: mc.model,
+        messages: [
+          { role: "system", content: `${role.persona}\n\n${role.systemPrompt}` },
+          { role: "user", content: `Context:\n${contextStr}\n\nExecute your role and provide output.` },
+        ],
+        temperature: mc.temperature, maxTokens: mc.maxTokens,
+      });
+
+      await db.update(agentExecutions).set({
+        status: "completed", output: { content: result.content },
+        llmCalls: [{ model: result.model, provider: result.provider, tokens: result.usage, cost: result.cost, finishReason: result.finishReason, attempt }],
+        costUsd: String(result.cost.usd), totalTokens: result.usage.totalTokens, completedAt: new Date(),
+      }).where(eq(agentExecutions.id, execution.id));
+
+      emit(ctx.runId, { type: "agent.completed", runId: ctx.runId, data: { agentExecId: execution.id, nodeId: node.id, content: result.content.slice(0, 200) } });
+
+      return { content: result.content, usage: result.usage, cost: result.cost };
+    } catch (err) {
+      lastError = String(err);
+      if (attempt < maxRetries) {
+        emit(ctx.runId, { type: "agent.retrying", runId: ctx.runId, data: { nodeId: node.id, attempt: attempt + 1, error: lastError } });
+        await new Promise(r => setTimeout(r, retryDelay * Math.pow(2, attempt))); // exponential backoff
+      }
+    }
+  }
+
+  await db.update(agentExecutions).set({
+    status: "failed", error: { message: lastError, retriesExhausted: true }, completedAt: new Date(),
+  }).where(eq(agentExecutions.id, execution.id));
+
+  emit(ctx.runId, { type: "agent.failed", runId: ctx.runId, data: { agentExecId: execution.id, nodeId: node.id, error: lastError } });
+  return { error: lastError };
+}
+
+async function executeSubWorkflowNode(ctx: RunContext, node: GraphNode) {
+  const subWorkflowId = node.config.workflowId as string;
+  if (!subWorkflowId) return { error: "No sub-workflow ID specified" };
+
   try {
-    const role = await roleService.getRole(node.roleId);
-    const mc = role.modelConfig as { provider: string; model: string; temperature?: number; maxTokens?: number };
-    const contextStr = JSON.stringify(ctx.results).slice(0, 4000);
+    const [subWf] = await db.select().from(workflowDefinitions).where(eq(workflowDefinitions.id, subWorkflowId)).limit(1);
+    if (!subWf) return { error: `Sub-workflow ${subWorkflowId} not found` };
 
-    const result = await llmGateway.chat({
-      provider: mc.provider as "anthropic" | "openai" | "ollama",
-      model: mc.model,
-      messages: [
-        { role: "system", content: `${role.persona}\n\n${role.systemPrompt}` },
-        { role: "user", content: `Context:\n${contextStr}\n\nExecute your role and provide output.` },
-      ],
-      temperature: mc.temperature, maxTokens: mc.maxTokens,
-    });
+    const subInput = { ...ctx.results, parentRunId: ctx.runId, parentNodeId: node.id };
+    const subRun = await startRun(subWorkflowId, "system", subInput);
 
-    const costEst = (result.usage.totalTokens / 1_000_000) * 3;
+    // Wait for sub-workflow to complete (poll)
+    let subResult = subRun;
+    for (let i = 0; i < 600; i++) { // max 10 min wait
+      const [current] = await db.select().from(workflowRuns).where(eq(workflowRuns.id, subRun.id)).limit(1);
+      if (!current) break;
+      if (current.status === "completed" || current.status === "failed" || current.status === "cancelled") {
+        subResult = current;
+        break;
+      }
+      await new Promise(r => setTimeout(r, 1000));
+    }
 
-    await db.update(agentExecutions).set({
-      status: "completed", output: { content: result.content },
-      llmCalls: [{ model: result.model, provider: result.provider, tokens: result.usage, finishReason: result.finishReason }],
-      costUsd: String(costEst), totalTokens: result.usage.totalTokens, completedAt: new Date(),
-    }).where(eq(agentExecutions.id, execution.id));
-
-    emit(ctx.runId, { type: "agent.completed", runId: ctx.runId, data: { agentExecId: execution.id, nodeId: node.id, content: result.content.slice(0, 200) } });
-
-    return { content: result.content, usage: result.usage };
+    return { subRunId: subRun.id, status: subResult.status, output: subResult.output };
   } catch (err) {
-    await db.update(agentExecutions).set({
-      status: "failed", error: { message: String(err) }, completedAt: new Date(),
-    }).where(eq(agentExecutions.id, execution.id));
-
-    emit(ctx.runId, { type: "agent.failed", runId: ctx.runId, data: { agentExecId: execution.id, nodeId: node.id, error: String(err) } });
     return { error: String(err) };
   }
 }

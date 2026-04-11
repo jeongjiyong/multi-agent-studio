@@ -3,6 +3,7 @@ import { db } from "../db/index.js";
 import { roleDefinitions } from "../db/schema.js";
 import { HTTPException } from "hono/http-exception";
 import type { CreateRoleInput, UpdateRoleInput } from "@mas/shared";
+import { learnFromRole } from "./knowledge.service.js";
 
 export async function listRoles(projectId: string) {
   return db
@@ -39,6 +40,9 @@ export async function createRole(projectId: string, userId: string, input: Creat
       createdBy: userId,
     })
     .returning();
+
+  // Learn from this role for future recommendations
+  learnFromRole(role.id).catch(() => {});
 
   return role;
 }

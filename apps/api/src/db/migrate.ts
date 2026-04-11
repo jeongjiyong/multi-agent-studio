@@ -22,7 +22,7 @@ export async function runMigrations() {
   `);
   await db.execute(sql`
     DO $$ BEGIN
-      CREATE TYPE llm_provider AS ENUM ('openai', 'anthropic', 'google', 'ollama', 'azure_openai', 'custom');
+      CREATE TYPE llm_provider AS ENUM ('openai', 'anthropic', 'google', 'ollama', 'azure_openai', 'claude_cli', 'custom');
     EXCEPTION WHEN duplicate_object THEN null; END $$;
   `);
   await db.execute(sql`

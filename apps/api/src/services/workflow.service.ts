@@ -3,6 +3,7 @@ import { db } from "../db/index.js";
 import { workflowDefinitions } from "../db/schema.js";
 import { HTTPException } from "hono/http-exception";
 import type { CreateWorkflowInput, UpdateWorkflowInput } from "@mas/shared";
+import { learnFromWorkflow } from "./knowledge.service.js";
 
 export async function listWorkflows(projectId: string) {
   return db
@@ -36,6 +37,9 @@ export async function createWorkflow(projectId: string, userId: string, input: C
       createdBy: userId,
     })
     .returning();
+
+  learnFromWorkflow(wf.id).catch(() => {});
+
   return wf;
 }
 
@@ -55,6 +59,7 @@ export async function updateWorkflow(workflowId: string, input: UpdateWorkflowIn
     .returning();
 
   if (!wf) throw new HTTPException(404, { message: "Workflow not found" });
+  if (input.graph) learnFromWorkflow(wf.id).catch(() => {});
   return wf;
 }
 

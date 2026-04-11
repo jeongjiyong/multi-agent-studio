@@ -23,7 +23,8 @@ interface RoleFormProps {
 }
 
 const PROVIDERS = [
-  { value: "anthropic", label: "Anthropic", models: ["claude-sonnet-4", "claude-opus-4", "claude-haiku-4-5-20251001"] },
+  { value: "claude_cli", label: "Claude CLI (Max)", models: ["claude_cli"] },
+  { value: "anthropic", label: "Anthropic (API)", models: ["claude-sonnet-4", "claude-opus-4", "claude-haiku-4-5-20251001"] },
   { value: "openai", label: "OpenAI", models: ["gpt-4o", "gpt-4o-mini", "o3"] },
   { value: "google", label: "Google", models: ["gemini-2.5-pro", "gemini-2.5-flash"] },
   { value: "ollama", label: "Ollama (Local)", models: ["llama3", "mistral", "codellama"] },
