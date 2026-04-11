@@ -265,6 +265,42 @@ const workflow = new WorkflowBuilder("Review Pipeline")
 
 ---
 
+## Desktop App (Windows .exe)
+
+Tauri를 사용하여 Windows 데스크톱 앱으로 실행할 수 있습니다.
+
+### Prerequisites
+
+- **Rust** (https://rustup.rs)
+- **Tauri CLI**: `cargo install tauri-cli --version "^2"`
+
+### Development
+
+```bash
+# API + Web + Desktop 동시 실행
+pnpm desktop:dev
+```
+
+### Build .exe
+
+```bash
+# Windows 설치 파일 생성
+pnpm desktop:build
+```
+
+Output: `apps/desktop/src-tauri/target/release/bundle/nsis/Multi-Agent-Studio_0.1.0_x64-setup.exe`
+
+### 웹 vs 데스크톱
+
+| | 웹 | 데스크톱 |
+|--|-----|---------|
+| 실행 | 브라우저에서 localhost:3000 | .exe 더블클릭 |
+| 코드 | 동일 | 동일 |
+| API | 별도 터미널 | 앱에 내장 |
+| 배포 | 서버 필요 | 설치 파일 배포 |
+
+---
+
 ## Production Deployment
 
 ### Docker

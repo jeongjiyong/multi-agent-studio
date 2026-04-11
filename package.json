@@ -4,6 +4,8 @@
   "scripts": {
     "dev": "turbo dev",
     "build": "turbo build",
+    "desktop:dev": "pnpm --filter @mas/api dev & pnpm --filter @mas/web dev & cd apps/desktop && cargo tauri dev",
+    "desktop:build": "pnpm --filter @mas/shared build && pnpm --filter @mas/api build && pnpm --filter @mas/web build && cd apps/desktop && cargo tauri build",
     "lint": "turbo lint",
     "clean": "turbo clean",
     "typecheck": "turbo typecheck"
