@@ -10,12 +10,21 @@ async function main() {
   await seedBuiltinTools();
   await seedDefaultAccount();
 
-  serve({ fetch: app.fetch, port: env.PORT }, (info) => {
+  const server = serve({ fetch: app.fetch, port: env.PORT }, (info) => {
     console.log(`Multi-Agent Studio API running on http://localhost:${info.port}`);
     console.log(`Environment: ${env.NODE_ENV}`);
     const dbType = env.DATABASE_URL.startsWith("memory") ? "PGlite (in-memory)" : env.DATABASE_URL.startsWith("postgresql") ? "PostgreSQL" : `PGlite (file: ${env.DATABASE_URL})`;
     console.log(`Database: ${dbType}`);
   });
+
+  // Graceful shutdown — Ctrl+C로 종료 시 포트 즉시 해제
+  const shutdown = () => {
+    console.log("\nShutting down...");
+    server.close(() => process.exit(0));
+    setTimeout(() => process.exit(0), 3000);
+  };
+  process.on("SIGINT", shutdown);
+  process.on("SIGTERM", shutdown);
 }
 
 main().catch((err) => {

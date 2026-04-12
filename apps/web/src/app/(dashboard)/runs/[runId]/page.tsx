@@ -4,6 +4,8 @@ import { useState, useEffect, useCallback } from "react";
 import { useParams } from "next/navigation";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { api } from "@/lib/api-client";
 
@@ -47,6 +49,9 @@ export default function RunDetailPage() {
   const [agents, setAgents] = useState<AgentExec[]>([]);
   const [selectedAgent, setSelectedAgent] = useState<AgentExec | null>(null);
   const [loading, setLoading] = useState(true);
+  const [pendingInputs, setPendingInputs] = useState<{ nodeId: string }[]>([]);
+  const [nodeInputValues, setNodeInputValues] = useState<Record<string, string>>({});
+  const [submittingInput, setSubmittingInput] = useState(false);
 
   const loadData = useCallback(async () => {
     try {
@@ -56,6 +61,14 @@ export default function RunDetailPage() {
       ]);
       setRun(runData);
       setAgents(agentData);
+
+      // Check for pending inputs when paused
+      if (runData.status === "paused") {
+        const pending = await api.get<{ nodeId: string }[]>(`/api/v1/runs/${runId}/pending-inputs`);
+        setPendingInputs(pending);
+      } else {
+        setPendingInputs([]);
+      }
     } catch { /* empty */ } finally { setLoading(false); }
   }, [runId]);
 
@@ -111,6 +124,71 @@ export default function RunDetailPage() {
           <p className="text-lg font-bold">{run.totalTokens.toLocaleString()}</p>
         </CardContent></Card>
       </div>
+
+      {/* Pending Input Requests */}
+      {pendingInputs.length > 0 && (
+        <div className="mb-6 space-y-3">
+          {pendingInputs.map((pending) => (
+            <Card key={pending.nodeId} className="border-amber-300 bg-amber-50">
+              <CardHeader>
+                <CardTitle className="text-amber-800 text-sm">
+                  ⏸ Input Required — Node: {pending.nodeId}
+                </CardTitle>
+              </CardHeader>
+              <CardContent>
+                <div className="space-y-3">
+                  <div className="space-y-1">
+                    <Label htmlFor={`input-${pending.nodeId}`} className="text-amber-700">
+                      Provide data for this step:
+                    </Label>
+                    <textarea
+                      id={`input-${pending.nodeId}`}
+                      className="w-full rounded border border-amber-300 bg-white p-2 text-sm min-h-[80px] focus:outline-none focus:ring-1 focus:ring-amber-500"
+                      placeholder="Enter your input for this node..."
+                      value={nodeInputValues[pending.nodeId] || ""}
+                      onChange={(e) => setNodeInputValues(prev => ({ ...prev, [pending.nodeId]: e.target.value }))}
+                    />
+                  </div>
+                  <div className="flex gap-2">
+                    <Button
+                      size="sm"
+                      disabled={submittingInput}
+                      onClick={async () => {
+                        setSubmittingInput(true);
+                        try {
+                          await api.post(`/api/v1/runs/${runId}/human-input`, {
+                            nodeId: pending.nodeId,
+                            action: "submit",
+                            data: { userInput: nodeInputValues[pending.nodeId] || "" },
+                          });
+                          setNodeInputValues(prev => { const n = { ...prev }; delete n[pending.nodeId]; return n; });
+                          loadData();
+                        } catch { /* empty */ }
+                        finally { setSubmittingInput(false); }
+                      }}
+                    >
+                      {submittingInput ? "Submitting..." : "Submit Input"}
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={async () => {
+                        await api.post(`/api/v1/runs/${runId}/human-input`, {
+                          nodeId: pending.nodeId,
+                          action: "approve",
+                        });
+                        loadData();
+                      }}
+                    >
+                      Skip (Approve)
+                    </Button>
+                  </div>
+                </div>
+              </CardContent>
+            </Card>
+          ))}
+        </div>
+      )}
 
       <div className="flex gap-6">
         {/* Agent List */}

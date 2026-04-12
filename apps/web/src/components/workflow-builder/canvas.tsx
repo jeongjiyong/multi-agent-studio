@@ -116,12 +116,17 @@ function WorkflowCanvas({ workflowId }: WorkflowCanvasProps) {
     } finally { setSaving(false); }
   }, [nodes, edges, workflowId]);
 
+  const [showRunInput, setShowRunInput] = useState(false);
+  const [runInput, setRunInput] = useState("");
+
   // Run workflow
-  const handleRun = useCallback(async () => {
+  const handleRun = useCallback(async (inputData?: Record<string, unknown>) => {
     try {
       await handleSave();
-      const run = await api.post<{ id: string }>(`/api/v1/workflows/${workflowId}/runs`, { input: {} });
+      const run = await api.post<{ id: string }>(`/api/v1/workflows/${workflowId}/runs`, { input: inputData || {} });
       setStatus(`Run started: ${run.id.slice(0, 8)}...`);
+      setShowRunInput(false);
+      setRunInput("");
     } catch { setStatus("Run failed"); }
   }, [handleSave, workflowId]);
 
@@ -169,15 +174,42 @@ function WorkflowCanvas({ workflowId }: WorkflowCanvasProps) {
     <div className="flex h-[calc(100vh-130px)]">
       <NodePalette />
       <div className="flex-1 relative" ref={reactFlowWrapper}>
-        <div className="absolute top-2 right-2 z-10 flex gap-2 items-center">
-          {status && <span className="text-xs text-[var(--muted-foreground)]">{status}</span>}
-          <Button size="sm" variant="ghost" onClick={() => setShowChat(!showChat)}>
-            {showChat ? "Hide Chat" : "💬 AI Assistant"}
-          </Button>
-          <Button size="sm" variant="outline" onClick={handleSave} disabled={saving}>
-            {saving ? "Saving..." : "Save"}
-          </Button>
-          <Button size="sm" onClick={handleRun}>Run</Button>
+        <div className="absolute top-2 right-2 z-10 flex flex-col items-end gap-2">
+          <div className="flex gap-2 items-center">
+            {status && <span className="text-xs text-[var(--muted-foreground)]">{status}</span>}
+            <Button size="sm" variant="ghost" onClick={() => setShowChat(!showChat)}>
+              {showChat ? "Hide Chat" : "💬 AI Assistant"}
+            </Button>
+            <Button size="sm" variant="outline" onClick={handleSave} disabled={saving}>
+              {saving ? "Saving..." : "Save"}
+            </Button>
+            <Button size="sm" onClick={() => setShowRunInput(!showRunInput)}>
+              Run ▾
+            </Button>
+          </div>
+          {showRunInput && (
+            <div className="w-96 rounded-lg border border-[var(--border)] bg-[var(--background)] p-3 shadow-lg">
+              <p className="text-xs font-semibold mb-2">Workflow Input</p>
+              <p className="text-xs text-[var(--muted-foreground)] mb-2">
+                Enter the task or requirements for agents to work on:
+              </p>
+              <textarea
+                className="w-full rounded border border-[var(--border)] bg-transparent p-2 text-xs min-h-[80px] focus:outline-none focus:ring-1 focus:ring-[var(--primary)]"
+                placeholder={"e.g. Create a user management REST API with signup, login, and profile features.\nTech stack: Spring Boot + MongoDB\nDeadline: 2 weeks"}
+                value={runInput}
+                onChange={(e) => setRunInput(e.target.value)}
+              />
+              <div className="flex gap-2 mt-2">
+                <Button size="sm" onClick={() => {
+                  const input = runInput.trim() ? { requirement: runInput.trim() } : {};
+                  handleRun(input);
+                }}>
+                  {runInput.trim() ? "Run with Input" : "Run Empty"}
+                </Button>
+                <Button size="sm" variant="outline" onClick={() => setShowRunInput(false)}>Cancel</Button>
+              </div>
+            </div>
+          )}
         </div>
         <ReactFlow
           nodes={nodes} edges={edges}

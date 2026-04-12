@@ -36,6 +36,14 @@ const PRICING: Record<string, { input: number; output: number }> = {
   "openai:o3": { input: 10, output: 40 },
   "google:gemini-2.5-pro": { input: 1.25, output: 10 },
   "google:gemini-2.5-flash": { input: 0.15, output: 0.6 },
+  "google:gemma-4-31b": { input: 0.10, output: 0.10 },
+  "google:gemma-4-26b-moe": { input: 0.08, output: 0.08 },
+  "google:gemma-4-e4b": { input: 0.02, output: 0.02 },
+  "google:gemma-4-e2b": { input: 0.01, output: 0.01 },
+  "ollama:gemma4": { input: 0, output: 0 },
+  "ollama:gemma4:26b": { input: 0, output: 0 },
+  "ollama:gemma4:e4b": { input: 0, output: 0 },
+  "ollama:gemma4:e2b": { input: 0, output: 0 },
 };
 
 function calculateCost(provider: string, model: string, promptTokens: number, completionTokens: number): number {

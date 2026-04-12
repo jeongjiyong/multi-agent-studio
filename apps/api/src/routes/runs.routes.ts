@@ -50,14 +50,21 @@ runsRoutes.get("/runs/:runId/messages", async (c) => {
 runsRoutes.post("/runs/:runId/human-input", async (c) => {
   const body = z.object({
     nodeId: z.string().min(1),
-    action: z.enum(["approve", "reject", "comment"]),
+    action: z.enum(["approve", "reject", "comment", "submit"]).optional(),
     comment: z.string().optional(),
     data: z.record(z.unknown()).optional(),
   }).parse(await c.req.json());
 
-  const submitted = runEngine.submitHumanInput(c.req.param("runId"), body.nodeId, body);
+  // Merge all fields into data for node input
+  const inputData = { ...body.data, action: body.action, comment: body.comment };
+  const submitted = runEngine.submitHumanInput(c.req.param("runId"), body.nodeId, inputData);
   if (!submitted) {
-    return c.json({ success: false, error: { code: "NO_PENDING", message: "No pending human input for this node" } }, 404);
+    return c.json({ success: false, error: { code: "NO_PENDING", message: "No pending input for this node" } }, 404);
   }
-  return c.json({ success: true, data: { message: "Human input submitted" } });
+  return c.json({ success: true, data: { message: "Input submitted" } });
+});
+
+runsRoutes.get("/runs/:runId/pending-inputs", async (c) => {
+  const pending = runEngine.getPendingInputs(c.req.param("runId"));
+  return c.json({ success: true, data: pending });
 });

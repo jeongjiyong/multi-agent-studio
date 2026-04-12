@@ -71,6 +71,16 @@ export function submitHumanInput(runId: string, nodeId: string, data: Record<str
   return false;
 }
 
+export function getPendingInputs(runId: string) {
+  const pending: { nodeId: string }[] = [];
+  for (const [key, val] of pendingHumanInputs.entries()) {
+    if (key.startsWith(`${runId}:`)) {
+      pending.push({ nodeId: val.nodeId });
+    }
+  }
+  return pending;
+}
+
 function waitForHumanInput(runId: string, nodeId: string): Promise<Record<string, unknown>> {
   return new Promise((resolve) => {
     pendingHumanInputs.set(`${runId}:${nodeId}`, { nodeId, resolve });
@@ -238,6 +248,32 @@ async function executeWorkflow(runId: string, graph: Graph, input: Record<string
 }
 
 async function executeNode(ctx: RunContext, node: GraphNode): Promise<unknown> {
+  // Check if node requires user input before execution
+  if (node.config.requireInput) {
+    const inputFields = (node.config.inputFields as { name: string; label: string; type?: string; placeholder?: string }[]) || [{ name: "input", label: "Input", type: "text" }];
+
+    emit(ctx.runId, {
+      type: "node.input_required", runId: ctx.runId,
+      data: {
+        nodeId: node.id,
+        nodeType: node.type,
+        label: node.label,
+        fields: inputFields,
+        prompt: (node.config.inputPrompt as string) || `Input required for "${node.label}"`,
+      },
+    });
+
+    await db.update(workflowRuns).set({ status: "paused" }).where(eq(workflowRuns.id, ctx.runId));
+
+    const userInput = await waitForHumanInput(ctx.runId, node.id);
+
+    await db.update(workflowRuns).set({ status: "running" }).where(eq(workflowRuns.id, ctx.runId));
+    emit(ctx.runId, { type: "node.input_received", runId: ctx.runId, data: { nodeId: node.id, input: userInput } });
+
+    // Merge user input into context
+    ctx.results[`${node.id}_userInput`] = userInput;
+  }
+
   switch (node.type) {
     case "start":
       return ctx.input;
@@ -453,11 +489,29 @@ function getLastResult(ctx: RunContext): unknown {
 }
 
 function collectEndInput(ctx: RunContext, _node: GraphNode): unknown {
-  return ctx.results;
+  return safeClone(ctx.results);
+}
+
+// Safe JSON clone — removes circular references
+function safeClone(obj: unknown): Record<string, unknown> {
+  try {
+    return JSON.parse(JSON.stringify(obj));
+  } catch {
+    // Manually extract serializable parts
+    if (typeof obj !== "object" || obj === null) return { value: String(obj) };
+    const result: Record<string, unknown> = {};
+    for (const [key, val] of Object.entries(obj as Record<string, unknown>)) {
+      try {
+        result[key] = JSON.parse(JSON.stringify(val));
+      } catch {
+        result[key] = typeof val === "string" ? val : String(val);
+      }
+    }
+    return result;
+  }
 }
 
 async function completeRun(runId: string, output: unknown) {
-  // Aggregate cost and tokens from agent executions
   const execs = await db.select().from(agentExecutions).where(eq(agentExecutions.runId, runId));
   let totalCost = 0;
   let totalTokens = 0;
@@ -466,11 +520,13 @@ async function completeRun(runId: string, output: unknown) {
     totalTokens += e.totalTokens || 0;
   }
 
+  const safeOutput = safeClone(output);
+
   await db.update(workflowRuns).set({
-    status: "completed", output: output as Record<string, unknown>,
+    status: "completed", output: safeOutput,
     costUsd: String(totalCost), totalTokens, completedAt: new Date(),
   }).where(eq(workflowRuns.id, runId));
 
-  emit(runId, { type: "run.completed", runId, data: { output, totalCost, totalTokens } });
+  emit(runId, { type: "run.completed", runId, data: { output: safeOutput, totalCost, totalTokens } });
   listeners.delete(runId);
 }

@@ -41,10 +41,6 @@ export async function callClaudeCLI(
       args.push("--model", options.model);
     }
 
-    if (options?.maxTokens) {
-      args.push("--max-tokens", String(options.maxTokens));
-    }
-
     // System prompt is prepended to the user prompt
     const fullPrompt = options?.systemPrompt
       ? `[System Instructions]\n${options.systemPrompt}\n\n[User Message]\n${prompt}`
