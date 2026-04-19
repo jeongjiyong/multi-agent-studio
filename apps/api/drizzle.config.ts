@@ -5,6 +5,6 @@ export default defineConfig({
   out: "./src/db/migrations",
   dialect: "postgresql",
   dbCredentials: {
-    url: process.env.DATABASE_URL || "postgresql://mas_user:mas_password@localhost:5432/multi_agent_studio",
+    url: process.env.DATABASE_URL || "postgresql://postgres:postgres@localhost:5432/freeworker",
   },
 });

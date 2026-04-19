@@ -34,6 +34,10 @@ coverage/
 # local database
 apps/api/data/
 
+# workflow run exports and generated game bundles
+exports/
+games/
+
 # tauri
 apps/desktop/src-tauri/target/
 

@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { eq, inArray } from "drizzle-orm";
 import { db } from "../db/index.js";
 import { workflowDefinitions, workflowRuns, agentExecutions, agentMessages } from "../db/schema.js";
 import { HTTPException } from "hono/http-exception";
@@ -97,6 +97,95 @@ function waitForHumanInput(runId: string, nodeId: string): Promise<Record<string
 
 // ─── Public API ──────────────────────────────────
 
+/**
+ * Create a new run that reuses all outputs from an earlier run for nodes that
+ * are "upstream" of `fromNodeId`, and re-executes the rest. Intended for
+ * dialing in a specific step (e.g. rerun `gameplay-prog` after fixing its
+ * inputs) without paying for the whole pipeline again.
+ */
+export async function resumeFromNode(
+  parentRunId: string,
+  fromNodeId: string,
+  userId: string,
+  inputOverride?: Record<string, unknown>,
+) {
+  const [parent] = await db.select().from(workflowRuns).where(eq(workflowRuns.id, parentRunId)).limit(1);
+  if (!parent) throw new HTTPException(404, { message: "Parent run not found" });
+
+  const [wf] = await db.select().from(workflowDefinitions).where(eq(workflowDefinitions.id, parent.workflowId)).limit(1);
+  if (!wf) throw new HTTPException(404, { message: "Workflow not found" });
+
+  const graph = wf.graph as Graph;
+  const nodes = graph.nodes || [];
+  const edges = graph.edges || [];
+  const nodeMap = new Map(nodes.map(n => [n.id, n]));
+  if (!nodeMap.has(fromNodeId)) throw new HTTPException(400, { message: `Node "${fromNodeId}" not in workflow graph` });
+
+  // Find every node that is a (transitive) ancestor of fromNodeId — those outputs can be reused.
+  const inEdges = new Map<string, string[]>();
+  for (const n of nodes) inEdges.set(n.id, []);
+  for (const e of edges) inEdges.get(e.targetNodeId)?.push(e.sourceNodeId);
+
+  const ancestors = new Set<string>();
+  const stack = [...(inEdges.get(fromNodeId) ?? [])];
+  while (stack.length > 0) {
+    const id = stack.pop()!;
+    if (ancestors.has(id)) continue;
+    ancestors.add(id);
+    for (const p of inEdges.get(id) ?? []) stack.push(p);
+  }
+
+  // Pull parent's agent executions and build seedResults for those ancestors
+  const parentAgents = await db
+    .select()
+    .from(agentExecutions)
+    .where(eq(agentExecutions.runId, parentRunId));
+
+  const seedResults: Record<string, unknown> = {};
+  for (const a of parentAgents) {
+    if (!ancestors.has(a.nodeId)) continue;
+    if (a.status !== "completed" || a.output === null) continue;
+    // executeAgentNode returns { content, usage, cost } — match that shape if available
+    const out = a.output as Record<string, unknown>;
+    seedResults[a.nodeId] = typeof out.content === "string"
+      ? { content: out.content, usage: null, cost: null }
+      : out;
+  }
+
+  // Non-agent ancestor nodes (start, fan_out, etc.) get a marker so fan-in checks pass.
+  for (const nodeId of ancestors) {
+    if (nodeId in seedResults) continue;
+    const node = nodeMap.get(nodeId);
+    if (!node) continue;
+    if (node.type === "start") seedResults[nodeId] = inputOverride ?? parent.input;
+    else seedResults[nodeId] = { resumed: true, nodeId };
+  }
+
+  const input = { ...(parent.input as Record<string, unknown>), ...(inputOverride ?? {}) };
+
+  const [run] = await db.insert(workflowRuns).values({
+    workflowId: wf.id,
+    workflowVersion: wf.version,
+    status: "running",
+    input,
+    context: {},
+    startedAt: new Date(),
+    triggeredBy: userId,
+    parentRunId,
+    resumedFromNode: fromNodeId,
+  }).returning();
+
+  emit(run.id, { type: "run.started", runId: run.id, data: { workflowId: wf.id, input, parentRunId, resumedFromNode: fromNodeId } });
+
+  executeWorkflow(run.id, graph, input, { seedResults, startFromNodeId: fromNodeId }).catch(async (err) => {
+    console.error(`Resume run ${run.id} failed:`, err);
+    await db.update(workflowRuns).set({ status: "failed", error: { message: String(err) }, completedAt: new Date() }).where(eq(workflowRuns.id, run.id));
+    emit(run.id, { type: "run.failed", runId: run.id, data: { error: String(err) } });
+  });
+
+  return run;
+}
+
 export async function startRun(workflowId: string, userId: string, input: Record<string, unknown>) {
   const [wf] = await db.select().from(workflowDefinitions).where(eq(workflowDefinitions.id, workflowId)).limit(1);
   if (!wf) throw new HTTPException(404, { message: "Workflow not found" });
@@ -125,7 +214,54 @@ export async function getRun(runId: string) {
 }
 
 export async function listRuns(workflowId: string) {
-  return db.select().from(workflowRuns).where(eq(workflowRuns.workflowId, workflowId));
+  const runs = await db.select().from(workflowRuns).where(eq(workflowRuns.workflowId, workflowId));
+
+  const completedIds = runs.filter(r => r.status === "completed").map(r => r.id);
+  if (completedIds.length === 0) return runs;
+
+  // Fetch only the agents we need (director-review + qa) for all runs in one shot
+  const agents = await db
+    .select()
+    .from(agentExecutions)
+    .where(inArray(agentExecutions.runId, completedIds));
+
+  const byRun = new Map<string, { director?: string; qa?: string }>();
+  for (const a of agents) {
+    const slot = byRun.get(a.runId) ?? {};
+    const content = (a.output as { content?: string } | null)?.content ?? "";
+    if (!content) continue;
+    if (a.nodeId === "director-review") slot.director = content;
+    else if (a.nodeId === "qa") slot.qa = content;
+    byRun.set(a.runId, slot);
+  }
+
+  return runs.map(r => {
+    const slot = byRun.get(r.id);
+    const verdicts = slot ? parseVerdicts(slot) : undefined;
+    return verdicts ? { ...r, verdicts } : r;
+  });
+}
+
+export interface RunVerdicts {
+  director?: "APPROVE" | "REQUEST_CHANGES";
+  qa?: "SHIP" | "FIX-FIRST";
+  blockerCount?: number;
+}
+
+function parseVerdicts(slot: { director?: string; qa?: string }): RunVerdicts | undefined {
+  const out: RunVerdicts = {};
+  if (slot.director) {
+    // Match forms like `**Verdict**: APPROVE`, `### **Verdict: REQUEST_CHANGES**`, `Verdict: APPROVE`
+    const m = slot.director.match(/verdict[\s:*]+(APPROVE|REQUEST_CHANGES)\b/i);
+    if (m) out.director = m[1].toUpperCase() as RunVerdicts["director"];
+  }
+  if (slot.qa) {
+    const m = slot.qa.match(/verdict[\s:*]+(SHIP|FIX-FIRST)\b/i);
+    if (m) out.qa = m[1].toUpperCase() as RunVerdicts["qa"];
+    const blockers = slot.qa.match(/\bBLOCKER\b/gi);
+    if (blockers) out.blockerCount = blockers.length;
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
 }
 
 export async function getAgentExecutions(runId: string) {
@@ -141,6 +277,31 @@ export async function cancelRun(runId: string) {
   if (!run) throw new HTTPException(404, { message: "Run not found" });
   emit(runId, { type: "run.cancelled", runId, data: {} });
   return run;
+}
+
+export async function setRunFavorite(runId: string, favorite: boolean) {
+  const [row] = await db.update(workflowRuns).set({ favorite }).where(eq(workflowRuns.id, runId)).returning();
+  if (!row) throw new HTTPException(404, { message: "Run not found" });
+  return row;
+}
+
+export async function setRunNote(runId: string, note: string | null) {
+  const [row] = await db.update(workflowRuns).set({ note }).where(eq(workflowRuns.id, runId)).returning();
+  if (!row) throw new HTTPException(404, { message: "Run not found" });
+  return row;
+}
+
+export async function deleteRun(runId: string) {
+  const [run] = await db.select().from(workflowRuns).where(eq(workflowRuns.id, runId)).limit(1);
+  if (!run) throw new HTTPException(404, { message: "Run not found" });
+  if (run.status === "running" || run.status === "paused") {
+    throw new HTTPException(409, { message: `Cannot delete a ${run.status} run; cancel it first.` });
+  }
+  // Delete dependents first — FK references are RESTRICT by default.
+  await db.delete(agentMessages).where(eq(agentMessages.runId, runId));
+  await db.delete(agentExecutions).where(eq(agentExecutions.runId, runId));
+  await db.delete(workflowRuns).where(eq(workflowRuns.id, runId));
+  return { id: runId };
 }
 
 export async function pauseRun(runId: string) {
@@ -159,7 +320,17 @@ export async function resumeRun(runId: string) {
 
 // ─── Execution Engine ────────────────────────────
 
-async function executeWorkflow(runId: string, graph: Graph, input: Record<string, unknown>) {
+interface ResumeState {
+  seedResults: Record<string, unknown>; // node outputs already known (pre-populated)
+  startFromNodeId: string;              // first node to (re-)execute
+}
+
+async function executeWorkflow(
+  runId: string,
+  graph: Graph,
+  input: Record<string, unknown>,
+  resume?: ResumeState,
+) {
   const nodes = graph.nodes || [];
   const edges = graph.edges || [];
 
@@ -168,7 +339,12 @@ async function executeWorkflow(runId: string, graph: Graph, input: Record<string
     return;
   }
 
-  const ctx: RunContext = { runId, input, results: { _input: input }, status: "running" };
+  const ctx: RunContext = {
+    runId,
+    input,
+    results: { _input: input, ...(resume?.seedResults ?? {}) },
+    status: "running",
+  };
 
   const nodeMap = new Map(nodes.map(n => [n.id, n]));
   const outEdges = new Map<string, GraphEdge[]>();
@@ -180,12 +356,23 @@ async function executeWorkflow(runId: string, graph: Graph, input: Record<string
     inDegree.set(e.targetNodeId, (inDegree.get(e.targetNodeId) || 0) + 1);
   }
 
-  // Find start nodes (in-degree 0)
+  // Ready queue: either "resume at node X" or "start from in-degree-0 nodes"
   const readyQueue: string[] = [];
-  for (const [id, deg] of inDegree) { if (deg === 0) readyQueue.push(id); }
-  if (readyQueue.length === 0) readyQueue.push(nodes[0].id);
+  if (resume) {
+    readyQueue.push(resume.startFromNodeId);
+  } else {
+    for (const [id, deg] of inDegree) { if (deg === 0) readyQueue.push(id); }
+    if (readyQueue.length === 0) readyQueue.push(nodes[0].id);
+  }
 
+  // Seed `completed` with every node whose output is already in ctx.results.
+  // This lets fan-in checks "see" prior executions when we resume.
   const completed = new Set<string>();
+  if (resume) {
+    for (const nodeId of Object.keys(resume.seedResults)) {
+      if (nodeMap.has(nodeId)) completed.add(nodeId);
+    }
+  }
   const running = new Set<string>();
 
   while (readyQueue.length > 0 || running.size > 0) {
@@ -291,7 +478,9 @@ async function executeNode(ctx: RunContext, node: GraphNode): Promise<unknown> {
       return executeHumanGateNode(ctx, node);
 
     case "fan_out":
-      return ctx.results; // pass-through, parallel is handled by edge resolution
+      // Parallel branching is handled by edge resolution; return a marker,
+      // not ctx.results (would create a circular reference when stored back into ctx.results).
+      return { fanOut: true };
 
     case "fan_in":
       return collectFanInResults(ctx, node);
@@ -333,12 +522,20 @@ async function executeAgentNode(ctx: RunContext, node: GraphNode) {
       const mc = role.modelConfig as { provider: string; model: string; temperature?: number; maxTokens?: number };
       const contextStr = JSON.stringify(ctx.results).slice(0, 4000);
 
+      // If the run's input carries refinement_notes (typically from a Rerun /
+      // Resume-From), surface them at the top of the user message so the
+      // model can't miss them in a large context blob.
+      const notes = typeof ctx.input.refinement_notes === "string" ? ctx.input.refinement_notes.trim() : "";
+      const userMessage = notes
+        ? `[REFINEMENT NOTES — REQUIRED CORRECTIONS FROM A PRIOR RUN]\n${notes}\n[END REFINEMENT NOTES]\n\nYou MUST address every point in the refinement notes above. If a note conflicts with earlier instructions, the refinement note wins.\n\nContext:\n${contextStr}\n\nExecute your role and provide output.`
+        : `Context:\n${contextStr}\n\nExecute your role and provide output.`;
+
       const result = await llmGateway.chat({
         provider: mc.provider as "anthropic" | "openai" | "ollama",
         model: mc.model,
         messages: [
           { role: "system", content: `${role.persona}\n\n${role.systemPrompt}` },
-          { role: "user", content: `Context:\n${contextStr}\n\nExecute your role and provide output.` },
+          { role: "user", content: userMessage },
         ],
         temperature: mc.temperature, maxTokens: mc.maxTokens,
       });
