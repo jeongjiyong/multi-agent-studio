@@ -14,6 +14,7 @@ import { triggersRoutes } from "./routes/triggers.routes.js";
 import { marketplaceRoutes } from "./routes/marketplace.routes.js";
 import { workflowChatRoutes } from "./routes/workflow-chat.routes.js";
 import { knowledgeRoutes } from "./routes/knowledge.routes.js";
+import { progressRoutes } from "./routes/progress.routes.js";
 
 const app = new Hono();
 
@@ -41,6 +42,7 @@ app.use("/api/v1/tools/*", authMiddleware);
 
 app.route("/api/v1", workflowChatRoutes);
 app.route("/api/v1", knowledgeRoutes);
+app.route("/api/v1", progressRoutes);
 app.route("/api/v1", projectsRoutes);
 app.route("/api/v1", rolesRoutes);
 app.route("/api/v1", workflowsRoutes);

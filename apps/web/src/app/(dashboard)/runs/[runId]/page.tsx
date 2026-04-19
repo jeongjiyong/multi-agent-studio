@@ -7,6 +7,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
+import { ExportDialog } from "@/components/export-dialog";
+import { RerunDialog } from "@/components/rerun-dialog";
 import { api } from "@/lib/api-client";
 
 interface Run {
@@ -52,6 +54,8 @@ export default function RunDetailPage() {
   const [pendingInputs, setPendingInputs] = useState<{ nodeId: string }[]>([]);
   const [nodeInputValues, setNodeInputValues] = useState<Record<string, string>>({});
   const [submittingInput, setSubmittingInput] = useState(false);
+  const [showExport, setShowExport] = useState(false);
+  const [rerunMode, setRerunMode] = useState<null | { resumeNodeId?: string }>(null);
 
   const loadData = useCallback(async () => {
     try {
@@ -102,8 +106,25 @@ export default function RunDetailPage() {
             <Button variant="outline" size="sm" onClick={async () => { await api.post(`/api/v1/runs/${runId}/cancel`); loadData(); }}>Cancel</Button>
           )}
           <Button variant="outline" size="sm" onClick={loadData}>Refresh</Button>
+          {run.status === "completed" && (
+            <Button size="sm" onClick={() => setShowExport(true)}>Export</Button>
+          )}
+          {(run.status === "completed" || run.status === "failed") && (
+            <Button variant="outline" size="sm" onClick={() => setRerunMode({})}>Rerun</Button>
+          )}
         </div>
       </div>
+
+      {showExport && <ExportDialog runId={runId} onClose={() => setShowExport(false)} />}
+      {rerunMode && (
+        <RerunDialog
+          workflowId={run.workflowId}
+          originalInput={run.input}
+          resumeFrom={rerunMode.resumeNodeId ? { runId, nodeId: rerunMode.resumeNodeId } : undefined}
+          title={rerunMode.resumeNodeId ? `Resume from "${rerunMode.resumeNodeId}"` : "Rerun with changes"}
+          onClose={() => setRerunMode(null)}
+        />
+      )}
 
       {/* KPI Row */}
       <div className="grid grid-cols-4 gap-4 mb-6">
@@ -221,7 +242,19 @@ export default function RunDetailPage() {
           {selectedAgent ? (
             <Card>
               <CardHeader>
-                <CardTitle>Agent: {selectedAgent.nodeId}</CardTitle>
+                <div className="flex items-center justify-between gap-2">
+                  <CardTitle>Agent: {selectedAgent.nodeId}</CardTitle>
+                  {run.status !== "running" && run.status !== "paused" && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setRerunMode({ resumeNodeId: selectedAgent.nodeId })}
+                      title="Start a new run that reuses upstream outputs and re-executes from this node onward."
+                    >
+                      Resume from here
+                    </Button>
+                  )}
+                </div>
               </CardHeader>
               <CardContent className="space-y-4">
                 <div className="grid grid-cols-3 gap-4 text-sm">

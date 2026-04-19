@@ -4,11 +4,13 @@ import { env } from "./config/index.js";
 import { runMigrations } from "./db/migrate.js";
 import { seedBuiltinTools } from "./services/tool.service.js";
 import { seedDefaultAccount } from "./db/seed.js";
+import { seedGameDevTeam } from "./db/seed-game-team.js";
 
 async function main() {
   await runMigrations();
   await seedBuiltinTools();
   await seedDefaultAccount();
+  await seedGameDevTeam();
 
   const server = serve({ fetch: app.fetch, port: env.PORT }, (info) => {
     console.log(`Multi-Agent Studio API running on http://localhost:${info.port}`);

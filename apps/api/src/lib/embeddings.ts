@@ -12,10 +12,12 @@
 // ─── Simple local embedding (no external API) ────
 
 function tokenize(text: string): string[] {
+  // Unicode-aware: keep letters (incl. Hangul, CJK), digits, and whitespace.
+  // `\w` in JS is ASCII-only, which dropped all non-latin content.
   return text.toLowerCase()
-    .replace(/[^\w\s]/g, " ")
+    .replace(/[^\p{L}\p{N}\s]+/gu, " ")
     .split(/\s+/)
-    .filter(t => t.length > 2);
+    .filter(t => t.length >= 2);
 }
 
 function buildVocab(docs: string[]): Map<string, number> {
@@ -89,4 +91,55 @@ export async function getOpenAIEmbedding(text: string): Promise<number[] | null>
   } catch {
     return null;
   }
+}
+
+// ─── Deterministic local embedding (hash-based, 384-dim) ──────
+// Fallback when no embedding API is available. Produces a stable
+// dense vector from token hashes so same text always yields same
+// vector — good enough for cosine retrieval of a few thousand docs.
+
+const LOCAL_DIM = 384;
+
+function hashToken(token: string, seed: number): number {
+  let h = seed;
+  for (let i = 0; i < token.length; i++) {
+    h = Math.imul(h ^ token.charCodeAt(i), 2654435761) | 0;
+  }
+  return h;
+}
+
+export function localHashEmbedding(text: string): number[] {
+  const tokens = tokenize(text);
+  const vec = new Array<number>(LOCAL_DIM).fill(0);
+  if (tokens.length === 0) return vec;
+
+  for (const token of tokens) {
+    const idx = Math.abs(hashToken(token, 0x9e3779b1)) % LOCAL_DIM;
+    const sign = (hashToken(token, 0x85ebca6b) & 1) === 0 ? 1 : -1;
+    vec[idx] += sign;
+  }
+  // L2 normalize
+  let norm = 0;
+  for (let i = 0; i < LOCAL_DIM; i++) norm += vec[i] * vec[i];
+  norm = Math.sqrt(norm) || 1;
+  for (let i = 0; i < LOCAL_DIM; i++) vec[i] /= norm;
+  return vec;
+}
+
+export async function embedText(text: string): Promise<{ vector: number[]; model: string }> {
+  const openai = await getOpenAIEmbedding(text);
+  if (openai) return { vector: openai, model: "openai:text-embedding-3-small" };
+  return { vector: localHashEmbedding(text), model: "local:hash-384" };
+}
+
+export function cosine(a: number[], b: number[]): number {
+  if (a.length !== b.length) return 0;
+  let dot = 0, magA = 0, magB = 0;
+  for (let i = 0; i < a.length; i++) {
+    dot += a[i] * b[i];
+    magA += a[i] * a[i];
+    magB += b[i] * b[i];
+  }
+  const mag = Math.sqrt(magA) * Math.sqrt(magB);
+  return mag === 0 ? 0 : dot / mag;
 }

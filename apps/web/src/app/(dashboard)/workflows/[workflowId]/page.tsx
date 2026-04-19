@@ -51,6 +51,9 @@ export default function WorkflowEditorPage() {
             <Link href="/workflows">
               <Button variant="ghost" size="sm">&larr; Back</Button>
             </Link>
+            <Link href={`/workflows/${workflowId}/runs`}>
+              <Button variant="outline" size="sm">Run History</Button>
+            </Link>
 
             {editingName ? (
               <Input

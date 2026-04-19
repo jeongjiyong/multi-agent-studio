@@ -27,6 +27,10 @@ export default function WorkflowsPage() {
   const [newName, setNewName] = useState("");
   const [newDesc, setNewDesc] = useState("");
   const [projectId, setProjectId] = useState<string | null>(null);
+  const [runPanelId, setRunPanelId] = useState<string | null>(null);
+  const [runInput, setRunInput] = useState("");
+  const [starting, setStarting] = useState(false);
+  const [runError, setRunError] = useState<string | null>(null);
 
   useEffect(() => {
     loadData();
@@ -60,6 +64,31 @@ export default function WorkflowsPage() {
       setWorkflows(workflows.filter((w) => w.id !== wfId));
     } catch {
       // handle error
+    }
+  }
+
+  function openRunPanel(wfId: string) {
+    setRunPanelId(wfId);
+    setRunInput("");
+    setRunError(null);
+  }
+
+  function closeRunPanel() {
+    setRunPanelId(null);
+    setRunInput("");
+    setRunError(null);
+  }
+
+  async function handleStartRun(wfId: string) {
+    setStarting(true);
+    setRunError(null);
+    try {
+      const input = runInput.trim() ? { requirement: runInput.trim() } : {};
+      const run = await api.post<{ id: string }>(`/api/v1/workflows/${wfId}/runs`, { input });
+      router.push(`/runs/${run.id}`);
+    } catch (e) {
+      setRunError(e instanceof Error ? e.message : "Failed to start run");
+      setStarting(false);
     }
   }
 
@@ -139,33 +168,90 @@ export default function WorkflowsPage() {
       ) : (
         <div className="mt-6 space-y-3">
           {workflows.map((wf) => (
-            <Card key={wf.id} className="flex items-center justify-between">
-              <div>
-                <h3 className="font-medium">{wf.name}</h3>
-                {wf.description && (
-                  <p className="text-sm text-[var(--muted-foreground)]">
-                    {wf.description.slice(0, 100)}
-                    {wf.description.length > 100 ? "..." : ""}
-                  </p>
-                )}
-                <span className="mt-1 inline-block rounded bg-[var(--muted)] px-2 py-0.5 text-xs">
-                  v{wf.version}
-                </span>
-              </div>
-              <div className="flex gap-2">
-                <Link href={`/workflows/${wf.id}`}>
-                  <Button variant="outline" size="sm">
-                    Edit
+            <Card key={wf.id}>
+              <div className="flex items-center justify-between">
+                <div>
+                  <h3 className="font-medium">{wf.name}</h3>
+                  {wf.description && (
+                    <p className="text-sm text-[var(--muted-foreground)]">
+                      {wf.description.slice(0, 100)}
+                      {wf.description.length > 100 ? "..." : ""}
+                    </p>
+                  )}
+                  <span className="mt-1 inline-block rounded bg-[var(--muted)] px-2 py-0.5 text-xs">
+                    v{wf.version}
+                  </span>
+                </div>
+                <div className="flex gap-2">
+                  <Link href={`/workflows/${wf.id}`}>
+                    <Button variant="outline" size="sm">
+                      Open
+                    </Button>
+                  </Link>
+                  <Button
+                    size="sm"
+                    onClick={() =>
+                      runPanelId === wf.id ? closeRunPanel() : openRunPanel(wf.id)
+                    }
+                    aria-expanded={runPanelId === wf.id}
+                  >
+                    {runPanelId === wf.id ? "Cancel" : "Run ▸"}
                   </Button>
-                </Link>
-                <Button
-                  variant="destructive"
-                  size="sm"
-                  onClick={() => handleDelete(wf.id)}
-                >
-                  Delete
-                </Button>
+                  <Button
+                    variant="destructive"
+                    size="sm"
+                    onClick={() => handleDelete(wf.id)}
+                  >
+                    Delete
+                  </Button>
+                </div>
               </div>
+              {runPanelId === wf.id && (
+                <div className="mt-3 border-t border-[var(--border)] pt-3">
+                  <Label htmlFor={`run-input-${wf.id}`} className="text-sm">
+                    Project Brief / Input
+                  </Label>
+                  <p className="mt-1 text-xs text-[var(--muted-foreground)]">
+                    Describe what the team should build. For the game-dev team:
+                    game concept, target audience, core loop.
+                  </p>
+                  <textarea
+                    id={`run-input-${wf.id}`}
+                    className="mt-2 w-full rounded border border-[var(--border)] bg-transparent p-2 text-sm min-h-[100px] focus:outline-none focus:ring-1 focus:ring-[var(--primary)]"
+                    placeholder={
+                      "e.g. 한 버튼으로 조작하는 리듬 게임. 플레이어는 폭탄 해체 요원. 긴장감 있고 간결하게."
+                    }
+                    value={runInput}
+                    onChange={(e) => setRunInput(e.target.value)}
+                    autoFocus
+                    disabled={starting}
+                  />
+                  {runError && (
+                    <p className="mt-2 text-xs text-red-500">{runError}</p>
+                  )}
+                  <div className="mt-2 flex gap-2">
+                    <Button
+                      size="sm"
+                      onClick={() => handleStartRun(wf.id)}
+                      disabled={starting}
+                    >
+                      {starting
+                        ? "Starting..."
+                        : runInput.trim()
+                        ? "Start Run"
+                        : "Start (no input)"}
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={closeRunPanel}
+                      disabled={starting}
+                    >
+                      Cancel
+                    </Button>
+                  </div>
+                </div>
+              )}
             </Card>
           ))}
         </div>

@@ -149,6 +149,10 @@ export const workflowRuns = pgTable("workflow_runs", {
   error: jsonb("error"),
   triggeredBy: uuid("triggered_by").notNull().references(() => users.id),
   createdAt: timestamp("created_at").defaultNow().notNull(),
+  favorite: boolean("favorite").default(false).notNull(),
+  note: text("note"),
+  parentRunId: uuid("parent_run_id"),
+  resumedFromNode: varchar("resumed_from_node", { length: 255 }),
 });
 
 // ─── Agent Executions ────────────────────────────

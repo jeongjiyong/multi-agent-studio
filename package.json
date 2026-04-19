@@ -8,7 +8,12 @@
     "desktop:build": "pnpm --filter @mas/shared build && pnpm --filter @mas/api build && pnpm --filter @mas/web build && cd apps/desktop && cargo tauri build",
     "lint": "turbo lint",
     "clean": "turbo clean",
-    "typecheck": "turbo typecheck"
+    "typecheck": "turbo typecheck",
+    "progress:add": "pnpm --filter @mas/api progress:add",
+    "progress:ingest": "pnpm --filter @mas/api progress:ingest",
+    "progress:query": "pnpm --filter @mas/api progress:query",
+    "start:win": "scripts\\dev.cmd",
+    "stop:win": "scripts\\stop.cmd"
   },
   "devDependencies": {
     "turbo": "^2.5.0"
